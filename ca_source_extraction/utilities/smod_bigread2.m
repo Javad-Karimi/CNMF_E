@@ -355,15 +355,16 @@ elseif strcmpi(ext,'.hdf5') || strcmpi(ext,'.h5');
     imData =squeeze( h5read(path_to_file,info.GroupHierarchy.Datasets.Name,[ones(1,length(dims)-1),sframe],[dims(1:end-1),num2read]));
     display('Finished reading images')
 elseif strcmpi(ext,'.avi')
-    try
-        obj = audiovideo.mmreader(path_to_file);
-    catch
-        obj = VideoReader(path_to_file);
-    end
+    % try
+    %     obj = audiovideo.mmreader(path_to_file);
+    % catch
+    obj = VideoReader(path_to_file);
+    % end
     
-    frame_rate = obj.FrameRate;
-    total = obj.Duration;
-    numFrames = total*frame_rate;
+    % frame_rate = obj.FrameRate;
+    % total = obj.Duration;
+    % numFrames = total*frame_rate;
+    numFrames = obj.NumFrames;
     
     sizx = obj.Width;
     sizy = obj.Height;
