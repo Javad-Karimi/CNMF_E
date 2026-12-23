@@ -1,10 +1,10 @@
-function run_CNMFE(analysis_path)
+function run_CNMFE()
 %% choose data
-load(fullfile(analysis_path, 'bad_frames.mat'), 'bad_frames');
+load('bad_frames.mat', 'bad_frames');
 
 neuron = Sources2D();
 % nam = get_fullname([ms.dirName separator ms.analysis_time separator 'msvideo.avi']);
-neuron.select_data(fullfile(analysis_path, 'motion_corrected.avi'));  %if nam is [], then select data interactively
+neuron.select_data('motion_corrected.avi');  %if nam is [], then select data interactively
 %% parameters
 % -------------------------    COMPUTATION    -------------------------  %
 pars_envs = struct('memory_size_to_use', 100, ...   % GB, memory space you allow to use in MATLAB
@@ -116,7 +116,7 @@ neuron.updateParams('gSig', gSig, ...       % -------- spatial --------
 neuron.Fs = Fs;
 
 %% distribute data and be ready to run source extraction
-neuron.getReady(pars_envs);
+neuron.getReady(pars_envs, [], [], bad_frames);
 
 %% initialize neurons from the video data within a selected temporal range
 if choose_params
@@ -223,7 +223,7 @@ end
 
 %% save the workspace for future analysis
 neuron.orderROIs('snr');
-cnmfe_path = neuron.save_workspace();
+% cnmfe_path = neuron.save_workspace();
 % save('neuron','neuron');
 %% show neuron contours
 ms.Options = neuron.options;

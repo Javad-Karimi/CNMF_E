@@ -23,5 +23,5 @@ function runCNMFe()
 
     cd(analysis_path);
     
-    run_CNMFE(analysis_path);
+    run_CNMFE();
 end
