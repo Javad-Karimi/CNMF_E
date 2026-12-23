@@ -6,7 +6,11 @@ function [mat_data, dims, folder_analysis] = distribute_data(nam, patch_dims, ..
 % variable input arguments: 
 %  tform: a transformation matrix for registering the data.
 %  Rfixed: the reference frame for the registered data.
-%  shifts: the shifts for the motion correction (NORMCORRE shifts).
+%  shifts: the shifts for the motion correction (NORMCORRE shifts), one
+%          per raw frame. Pass [] to skip motion correction.
+%  bad_frames: indices (or a logical mask) of raw frames to remove before
+%          the data is saved. The saved data then has T_raw - numel(bad_frames)
+%          frames; mat_data.kept_frames maps saved frames to raw frames.
 %% default values
 if ~exist(nam, 'file')
     error('File does not exist!');
@@ -32,14 +36,15 @@ else
     filter_data = true; 
 end
 
-if ~isempty(varargin)
+shifts = [];
+bad_frames = [];
+if numel(varargin) >= 1
     % tform = varargin{1};
     % Rfixed = varargin{2};
     shifts = varargin{1};
-else
-    % tform = [];
-    % Rfixed = [];
-    shifts = [];
+end
+if numel(varargin) >= 2
+    bad_frames = varargin{2};
 end
 %% get the data dimension and determine the best way of distributing data
 dims = get_data_dimension(file_name);
@@ -47,8 +52,32 @@ if ~isempty(shifts)
     ssub = 2; % spatial downsampling factor
     dims(1:2) = ceil(dims(1:2)/ssub);
 end
+
+% frames to remove
+T_raw = dims(3);
+if islogical(bad_frames)
+    if numel(bad_frames) ~= T_raw
+        error('A logical bad_frames mask must have %d elements (one per frame).', T_raw);
+    end
+    bad_frames = find(bad_frames);
+end
+bad_frames = unique(double(bad_frames(:)));
+if any(bad_frames < 1 | bad_frames > T_raw | bad_frames ~= round(bad_frames))
+    error('bad_frames must be integer frame indices between 1 and %d.', T_raw);
+end
+is_good = true(T_raw, 1);
+is_good(bad_frames) = false;
+kept_frames = find(is_good);
+if isempty(kept_frames)
+    error('bad_frames removes every frame of the video.');
+end
+dims(3) = numel(kept_frames);
+
 d1 = dims(1); d2 = dims(2); T = dims(3);
 
+if ~isempty(bad_frames)
+    fprintf('\n%d of %d frames are marked as bad and will be removed.', numel(bad_frames), T_raw);
+end
 fprintf('\nThe data has %d X %d pixels X %d frames. \nLoading all data (double precision) requires %.3f GB RAM\n\n', d1, d2, T, prod(dims)/(2^27));
 
 max_elements = memory_size_per_patch* (500^3); % x GB data can save x*1000^3/8 dobule numbers.
@@ -135,9 +164,19 @@ end
 % check whether the mat data has been created
 if exist(mat_file, 'file')
     mat_data = matfile(mat_file);
-    if all(patch_dims==mat_data.patch_dims) && (w_overlap==mat_data.w_overlap)
+    % files written before bad_frames was supported kept every frame
+    if ismember('bad_frames', who(mat_data))
+        saved_bad_frames = mat_data.bad_frames;
+    else
+        saved_bad_frames = [];
+    end
+    same_bad_frames = isequal(reshape(saved_bad_frames, [], 1), bad_frames);
+    if all(patch_dims==mat_data.patch_dims) && (w_overlap==mat_data.w_overlap) ...
+            && same_bad_frames
         fprintf('The data has been divided into multiple patches and saved into \n%s\n\n', mat_file);
         return;
+    elseif ~same_bad_frames
+        fprintf('The saved data used different bad frames; it will be rebuilt.\n');
     end
 end
 
@@ -155,6 +194,9 @@ mat_data.nc_block = nc_block;
 mat_data.w_overlap = w_overlap;
 mat_data.patch_dims = patch_dims; 
 mat_data.dims = dims;
+mat_data.T_raw = T_raw;
+mat_data.bad_frames = bad_frames;
+mat_data.kept_frames = kept_frames;
 
 % pre-allocate matrices for saving the video data 
 img = smod_bigread2(file_name,1,1);
@@ -193,19 +235,30 @@ mat_data.block_pos = block_pos;
 
 %% load and distribute data 
 Tchunk = floor(memory_size_to_use * (500^3) / (d1*d2));
-t_start= 0;
-fprintf('\n-------- Loading --------\n'); 
-fprintf('Data is being loaded and distributed into multiple small blocks for easy access.\n\n'); 
+t_start = 0;  % number of raw frames processed so far
+t_out = 0;    % number of frames written to the mat file so far
+fprintf('\n-------- Loading --------\n');
+fprintf('Data is being loaded and distributed into multiple small blocks for easy access.\n\n');
 
-while t_start<T
-    num2read = min(Tchunk, T-t_start);
+while t_start<T_raw
+    num2read = min(Tchunk, T_raw-t_start);
+    raw_idx = t_start + (1:num2read);
+    keep = is_good(raw_idx);
+    if ~any(keep)
+        % the whole chunk is bad: skip reading it
+        t_start = t_start + num2read;
+        continue;
+    end
     Y = smod_bigread2(file_name, t_start+1, num2read);
+    Y = Y(:, :, keep);   % drop bad frames
+    raw_idx = raw_idx(keep);
+    num2write = numel(raw_idx);
     Y(isnan(Y)) = 0;
-    temp = Y(1); 
+    temp = Y(1);
     % motion correction
     if ~isempty(shifts)
-        fprintf('Motion correcting frames %d to %d...\n', t_start+1, t_start+num2read);
-        shifts_current = shifts(t_start+1:t_start+num2read);
+        fprintf('Motion correcting raw frames %d to %d (%d kept)...\n', t_start+1, t_start+num2read, num2write);
+        shifts_current = shifts(raw_idx);
         % bound = 0;
         bound = round(d1/2); % half of the image size
         Y = imresize(Y, [d1, d2], 'box');
@@ -233,12 +286,13 @@ while t_start<T
             c1 = block_idx_c(n+1);
             nc = c1-c0+1;
             eval(sprintf('mat_data.Y_%d_%d_%d_%d(1:nr, 1:nc, %d:%d)=Y(%d:%d, %d:%d, :); ', ...
-                r0, r1, c0, c1, t_start+1, t_start+num2read, r0, r1, c0, c1));
-            fprintf('block(%2d,%2d)/(%d, %d) done\n', m, n, nr_block, nc_block); 
+                r0, r1, c0, c1, t_out+1, t_out+num2write, r0, r1, c0, c1));
+            fprintf('block(%2d,%2d)/(%d, %d) done\n', m, n, nr_block, nc_block);
         end
     end
     t_start = t_start + num2read;
-    fprintf('loaded %d out of %d frames\n', t_start, T); 
+    t_out = t_out + num2write;
+    fprintf('loaded %d out of %d frames (%d raw frames read)\n', t_out, T, t_start);
 end
 fprintf('\nThe data has been saved into \n%s\n', mat_file); 
 fprintf('\n-------- Done --------\n'); 

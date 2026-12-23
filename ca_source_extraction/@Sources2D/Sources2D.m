@@ -212,14 +212,20 @@ classdef Sources2D < handle
         end
         %% distribute data and be ready to run source extraction
         function getReady(obj, pars_envs, filter_kernel, varargin)
-            if ~isempty(varargin)
+            % optional inputs:
+            %   varargin{1}: shifts, NoRMCorre shifts for motion correction
+            %                (pass [] to skip motion correction)
+            %   varargin{2}: bad_frames, indices (or a logical mask) of
+            %                frames in the raw video to drop before CNMF-E
+            shifts = [];
+            bad_frames = [];
+            if numel(varargin) >= 1
                 % tform = varargin{1};
                 % Rfixed = varargin{2};
                 shifts = varargin{1};
-            else
-                % tform = [];
-                % Rfixed = [];
-                shifts = [];
+            end
+            if numel(varargin) >= 2
+                bad_frames = varargin{2};
             end
             % data and its extension
             if iscell(obj.file)
@@ -244,16 +250,10 @@ classdef Sources2D < handle
             % overlapping area
             w_overlap = obj.options.ring_radius;
             
-            % distribute data
-            if ~isempty(shifts)
-                [data, dims, obj.P.folder_analysis] = distribute_data(nam,...
-                    patch_dims, w_overlap, memory_size_per_patch, memory_size_to_use,...
-                    [], filter_kernel, shifts);
-            else
-                [data, dims, obj.P.folder_analysis] = distribute_data(nam,...
-                    patch_dims, w_overlap, memory_size_per_patch, memory_size_to_use,...
-                    [], filter_kernel);
-            end
+            % distribute data (bad frames are dropped inside distribute_data)
+            [data, dims, obj.P.folder_analysis] = distribute_data(nam,...
+                patch_dims, w_overlap, memory_size_per_patch, memory_size_to_use,...
+                [], filter_kernel, shifts, bad_frames);
             % [data, dims, obj.P.folder_analysis] = distribute_data(nam,...
             %     patch_dims, w_overlap, memory_size_per_patch, memory_size_to_use,...
             %     [], filter_kernel);
@@ -261,7 +261,16 @@ classdef Sources2D < handle
             obj.P.mat_file = data.Properties.Source;
             obj.updateParams('d1', dims(1), 'd2', dims(2));
             obj.P.numFrames = dims(3);
-            
+            % record which raw frames were removed, so that the temporal
+            % traces (columns of C) can be mapped back to raw frame indices
+            if ismember('bad_frames', who(data))
+                obj.P.bad_frames = data.bad_frames;
+                obj.P.kept_frames = data.kept_frames;
+            else
+                obj.P.bad_frames = [];
+                obj.P.kept_frames = (1:dims(3))';
+            end
+
             % estimate the noise level for each pixel
             try
                 obj.P.sn = obj.P.mat_data.sn;
