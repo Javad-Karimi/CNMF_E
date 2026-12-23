@@ -1,52 +1,36 @@
-function run_deconvolution(session_path)
-cd(session_path);
-load('ms_union.mat', 'FiltTraces');
-baseline_percentile_win = 32; % in seconds
-camera_srate = 30; % frames per second
-baseline_percentile = 10; 
-%decay_tau = 0.7, rise_tau = 0.2333
-taus = [0.7, 0.2333]; %[decay, rise] time constants in seconds
-taus = taus*camera_srate;
+function run_deconvolution()
+g_use = 0.84648; % equivalent to tau_decay = 200 ms
 
-baseline = zeros(size(FiltTraces));
+load('SFP_mask_bug_fixed.mat', 'SFP_mask');
+load('ms_bug_fixed.mat', 'RawTraces');
 
-parfor frame_counter = 1:size(FiltTraces,1)
-    if frame_counter - round(baseline_percentile_win*camera_srate) > 0
-        baseline(frame_counter,:) = ...
-            prctile(FiltTraces(frame_counter + (-round(baseline_percentile_win*camera_srate):0),:),baseline_percentile,1);
-    else
-        baseline(frame_counter,:) = prctile(FiltTraces(1:frame_counter,:),baseline_percentile,1);
-    end
+traces = RawTraces(:, SFP_mask); % traces (T x N_cells matrix of raw calcium traces)
+clearvars RawTraces
+
+fs = 30; % frames per second
+[T, N] = size(traces); % traces is neuron by frame
+%% detrend the traces
+tic
+baseline_percentile_win = 15; % in seconds
+baseline_percentile = 10;
+
+baseline = zeros(size(traces));
+parfor neuron_counter = 1:N
+    baseline(:, neuron_counter) = ...
+        fit_running_prctile(traces(:, neuron_counter), baseline_percentile_win*fs, baseline_percentile);
 end
-cal_traces_detrended = FiltTraces - baseline;
 
-denoisedCa_lambda_0 = zeros(size(FiltTraces));
-denoisedCa_lambda_0p2 = zeros(size(FiltTraces));
-denoisedCa_lambda_0p4 = zeros(size(FiltTraces));
-deconvolvedCa_lambda_0 = zeros(size(FiltTraces));
-deconvolvedCa_lambda_0p2 = zeros(size(FiltTraces));
-deconvolvedCa_lambda_0p4 = zeros(size(FiltTraces));
+traces_detrended = traces - baseline;
+%% Deconvolve all neurons with fixed g_use
+denoisedCa = zeros(T, N);   
+deconvolvedCa = zeros(T, N);
 
-parfor trace_counter = 1 : size(FiltTraces,2)
-    [denoisedCa_lambda_0(:,trace_counter),deconvolvedCa_lambda_0(:,trace_counter)] = ...
-        deconvolveCa(cal_traces_detrended(:,trace_counter), 'method', 'foopsi', 'type', 'exp2', ...
-         'pars', taus, 'smin', 0, 'lambda', 0', 'optimize_pars', false, 'optimize_b', false); 
-    [denoisedCa_lambda_0p2(:,trace_counter),deconvolvedCa_lambda_0p2(:,trace_counter)] = ...
-        deconvolveCa(cal_traces_detrended(:,trace_counter), 'method', 'foopsi', 'type', 'exp2', ...
-         'pars', taus, 'smin', 0, 'lambda', 0.2, 'optimize_pars', false, 'optimize_b', false);       
-    [denoisedCa_lambda_0p4(:,trace_counter),deconvolvedCa_lambda_0p4(:,trace_counter)] = ...
-        deconvolveCa(cal_traces_detrended(:,trace_counter), 'method', 'foopsi', 'type', 'exp2', ...
-         'pars', taus, 'smin', 0, 'lambda', 0.4, 'optimize_pars', false, 'optimize_b', false);           
+parfor ii = 1:N
+    y = double(traces_detrended(:, ii));
+    [c0, s0] = oasisAR1(y, g_use, 0, 0);
+    denoisedCa(:, ii) = c0;
+    deconvolvedCa(:, ii) = s0;
 end
-%%
-% normalizing the deconvolved signals
-d = exp(-1./taus(1));
-r = exp(-1./taus(2));
-deconvolvedCa_lambda_0 = deconvolvedCa_lambda_0 * (d - r);
-deconvolvedCa_lambda_0p2 = deconvolvedCa_lambda_0p2 * (d - r);
-deconvolvedCa_lambda_0p4 = deconvolvedCa_lambda_0p4 * (d - r);
-
-save('deconv_union.mat', 'denoisedCa_lambda_0', 'deconvolvedCa_lambda_0', 'denoisedCa_lambda_0p2', 'deconvolvedCa_lambda_0p2', ...
-        'denoisedCa_lambda_0p4', 'deconvolvedCa_lambda_0p4', 'baseline','-v7.3');
-
+%% saving
+save('deconv_bug_fixed.mat', 'denoisedCa', 'deconvolvedCa', 'baseline','-v7.3');
 end

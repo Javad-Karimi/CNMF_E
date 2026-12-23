@@ -13,12 +13,12 @@ function runDeconvolution()
     analysis_path = pwd; %put in path to folder in question here (or make copy of this file within the folder you want to run and enjoy)
 
     addpath(genpath('/home/abadchi/links/CNMF_E/'));
-    addpath(genpath('/home/abadchi/links/NoRMCorre/'));
+    % addpath(genpath('/home/abadchi/links/NoRMCorre/'));
 
     % oldcd = analysis_path;
     % cvx_setup;
 
     cd(analysis_path);
     
-    run_deconvolution(analysis_path);
+    run_deconvolution();
 end

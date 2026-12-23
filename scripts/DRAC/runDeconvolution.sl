@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=Deconvolution
+#SBATCH --job-name=Deconvolution_bug_fixed
 #SBATCH --account=PROJECTACCOUNT
 #SBATCH --time=RUNTIME
 #SBATCH --nodes=1

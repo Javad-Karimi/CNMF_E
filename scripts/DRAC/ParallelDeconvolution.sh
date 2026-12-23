@@ -51,7 +51,7 @@ data=$(find $pwd -type d -name "$target_dir")
 for session in $data
 do
 	cd $session
-	if [ ! -f "ms_union.mat" ]; then
+	if [ ! -f "ms_bug_fixed.mat" ]; then
 		echo "no ms file was found!"
 	elif [ ! -f "deconv_union.mat" ]; then
 		runtime=$largeruntime
